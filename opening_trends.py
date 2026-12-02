@@ -7,7 +7,7 @@
 #   theory_by_year.png      Left: mean book depth (plies spent inside named
 #                           lines) per year. Right: share of games that follow
 #                           a named line's exact move order. One line per
-#                           source, since OTB and online games differ a lot.
+#                           series, since OTB and online games differ a lot.
 #
 #   clusters_by_year.png    Heatmap of the share of each year's games that fall
 #                           in each k-means opening cluster, with Carlsen as
@@ -18,13 +18,17 @@
 #                           year's cluster shares. It equals k when every
 #                           cluster is played equally and 1 when only one is.
 #
+# Two series are charted: over-the-board games from the PGN, and Chess.com
+# games. The PGN's online-event games are left out: they mix time controls, and
+# most of the chess.com ones duplicate games in the Chess.com download.
+#
 # Years with fewer than MIN_GAMES games in a series are left out, since a
 # handful of games makes a share or mean meaningless.
 #
 # Usage:
-#   python3 opening_trends.py                       # clusters from PGN games
-#   python3 opening_trends.py --source Chess.com    # clusters from online games
-#   python3 opening_trends.py --source all
+#   python3 opening_trends.py                       # heatmap of OTB games
+#   python3 opening_trends.py --games chesscom      # heatmap of Chess.com games
+#   python3 opening_trends.py --games all           # heatmap of every game
 
 import argparse
 import collections
@@ -43,8 +47,10 @@ DIVERSITY_OUTPUT_PATH = os.path.join(CHARTS_DIR, "diversity_by_year.png")
 
 MIN_GAMES = 30
 
-SOURCE_COLORS = {"PGN": "#2a78d6", "Chess.com": "#eb6834"}
-SOURCE_LABELS = {"PGN": "Professional (PGN)", "Chess.com": "Online (Chess.com)"}
+SERIES = {
+    "otb": ("Over the board (PGN)", "#2a78d6"),
+    "chesscom": ("Online (Chess.com)", "#eb6834"),
+}
 # Sequential blue ramp; zero recedes into the chart surface.
 HEATMAP_CMAP = LinearSegmentedColormap.from_list(
     "share", ["#fcfcfb", "#cde2fb", "#86b6ef", "#3987e5", "#1c5cab", "#0d366b"])
@@ -58,6 +64,22 @@ def load_games(path):
         return [g for g in csv.DictReader(f) if g["Year"] and g["MatchType"] != "none"]
 
 
+def series_of(game):
+    """Return the series key a game is charted in, or None for PGN online events."""
+    if game["Source"] == "Chess.com":
+        return "chesscom"
+    return "otb" if game["Venue"] == "otb" else None
+
+
+def by_series_year(games):
+    groups = collections.defaultdict(list)
+    for g in games:
+        series = series_of(g)
+        if series:
+            groups[(series, int(g["Year"]))].append(g)
+    return groups
+
+
 def style_axis(ax):
     ax.grid(axis="y", color=GRID)
     ax.set_axisbelow(True)
@@ -67,18 +89,15 @@ def style_axis(ax):
 
 
 def plot_theory(games, output_path):
-    by_series = collections.defaultdict(list)
-    for g in games:
-        by_series[(g["Source"], int(g["Year"]))].append(g)
+    by_series = by_series_year(games)
 
     fig, (depth_ax, exact_ax) = plt.subplots(1, 2, figsize=(14, 5.5))
-    for source, color in SOURCE_COLORS.items():
-        years = sorted(y for s, y in by_series if s == source and len(by_series[(s, y)]) >= MIN_GAMES)
-        depth = [np.mean([int(g["BookDepth"]) for g in by_series[(source, y)]]) for y in years]
-        exact = [100 * np.mean([g["MatchType"] == "exact" for g in by_series[(source, y)]]) for y in years]
+    for series, (label, color) in SERIES.items():
+        years = sorted(y for s, y in by_series if s == series and len(by_series[(s, y)]) >= MIN_GAMES)
+        depth = [np.mean([int(g["BookDepth"]) for g in by_series[(series, y)]]) for y in years]
+        exact = [100 * np.mean([g["MatchType"] == "exact" for g in by_series[(series, y)]]) for y in years]
         for ax, values in ((depth_ax, depth), (exact_ax, exact)):
-            ax.plot(years, values, color=color, linewidth=2, marker="o", markersize=5,
-                    label=SOURCE_LABELS[source])
+            ax.plot(years, values, color=color, linewidth=2, marker="o", markersize=5, label=label)
 
     depth_ax.set_title("Plies played inside named opening lines (mean)",
                        loc="left", fontsize=12, color=TEXT_PRIMARY)
@@ -95,9 +114,9 @@ def plot_theory(games, output_path):
     print(f"Saved chart to {output_path}")
 
 
-def plot_clusters(games, source, output_path):
-    if source != "all":
-        games = [g for g in games if g["Source"] == source]
+def plot_clusters(games, selection, output_path):
+    if selection != "all":
+        games = [g for g in games if series_of(g) == selection]
     cluster_names = {}
     for g in games:
         cluster_names[int(g["Cluster"])] = g["ClusterName"]
@@ -122,8 +141,8 @@ def plot_clusters(games, source, output_path):
     bar = fig.colorbar(image, ax=axes, shrink=0.6, pad=0.01)
     bar.set_label("Share of that year's games (darkest = 30% or more)", color=TEXT_SECONDARY)
     bar.outline.set_visible(False)
-    source_label = "all games" if source == "all" else f"{source} games"
-    fig.suptitle(f"Magnus Carlsen's opening clusters by year ({source_label})", x=0.01, ha="left",
+    games_label = "all games" if selection == "all" else SERIES[selection][0]
+    fig.suptitle(f"Magnus Carlsen's opening clusters by year ({games_label})", x=0.01, ha="left",
                  fontsize=14, color=TEXT_PRIMARY)
     fig.savefig(output_path, dpi=150, bbox_inches="tight")
     print(f"Saved chart to {output_path}")
@@ -137,15 +156,13 @@ def effective_clusters(games):
 
 
 def plot_diversity(games, output_path):
-    by_series = collections.defaultdict(list)
-    for g in games:
-        by_series[(g["Source"], int(g["Year"]))].append(g)
+    by_series = by_series_year(games)
 
     fig, ax = plt.subplots(figsize=(10, 5))
-    for source, color in SOURCE_COLORS.items():
-        years = sorted(y for s, y in by_series if s == source and len(by_series[(s, y)]) >= MIN_GAMES)
-        ax.plot(years, [effective_clusters(by_series[(source, y)]) for y in years], color=color,
-                linewidth=2, marker="o", markersize=5, label=SOURCE_LABELS[source])
+    for series, (label, color) in SERIES.items():
+        years = sorted(y for s, y in by_series if s == series and len(by_series[(s, y)]) >= MIN_GAMES)
+        ax.plot(years, [effective_clusters(by_series[(series, y)]) for y in years], color=color,
+                linewidth=2, marker="o", markersize=5, label=label)
 
     n_clusters = len({g["Cluster"] for g in games})
     ax.set_ylim(0, n_clusters)
@@ -160,7 +177,7 @@ def plot_diversity(games, output_path):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--source", choices=["all", "PGN", "Chess.com"], default="PGN",
+    parser.add_argument("--games", choices=["otb", "chesscom", "all"], default="otb",
                         help="games to use for the cluster heatmap")
     parser.add_argument("--input", default=INPUT_PATH)
     args = parser.parse_args()
@@ -168,7 +185,7 @@ def main():
     games = load_games(args.input)
     os.makedirs(CHARTS_DIR, exist_ok=True)
     plot_theory(games, THEORY_OUTPUT_PATH)
-    plot_clusters(games, args.source, CLUSTERS_OUTPUT_PATH)
+    plot_clusters(games, args.games, CLUSTERS_OUTPUT_PATH)
     plot_diversity(games, DIVERSITY_OUTPUT_PATH)
 
 

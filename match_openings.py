@@ -167,7 +167,7 @@ def main():
     with open(output_path, "w", newline="", encoding="utf-8") as f:
         writer = csv.writer(f)
         writer.writerow([
-            "Source", "GameID", "Year", "Color", "TimeClass", "HeaderECO", "Moves",
+            "Source", "GameID", "Year", "Color", "Venue", "TimeClass", "HeaderECO", "Moves",
             "BookDepth", "MatchType", "MatchedECO", "MatchedOpening", "MatchedFamily",
             "LineLength", "EditDistance", "Adherence",
         ])
@@ -197,7 +197,7 @@ def main():
 
             writer.writerow([
                 record["source"], record["game_id"], record["year"] or "",
-                record["color"] or "", record["time_class"], record["eco"],
+                record["color"] or "", record["venue"], record["time_class"], record["eco"],
                 " ".join(record["moves"]), depths[i], *match,
             ])
 

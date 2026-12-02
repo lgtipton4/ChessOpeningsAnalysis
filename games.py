@@ -31,6 +31,12 @@ CHESSCOM_USERNAME = "magnuscarlsen"
 
 TAG_PATTERN = re.compile(r'^\[(\w+)\s+"(.*)"\]\s*$', re.MULTILINE)
 
+# The PGN marks games played online with the site "INT" (e.g. "chess.com INT",
+# "chess24.com INT"). More than half of its games are online events, and many
+# of the chess.com ones are also in the Chess.com download, so they are kept
+# apart from over-the-board games.
+PGN_ONLINE_SITE = re.compile(r"\bINT$")
+
 MAX_PLIES = 36
 
 # Everything in PGN movetext that isn't a move: comments, variations, NAGs,
@@ -95,8 +101,9 @@ def load_opening_lines(eco_dir=ECO_DIR):
 def read_pgn_records(pgn_path=PGN_PATH):
     """Yield a record dict for each game in the PGN file.
 
-    Keys: source, game_id, year, color, time_class, eco, moves. Games that
-    start from a custom position (a FEN tag) are skipped.
+    Keys: source, game_id, year, color, venue ("otb" or "online"),
+    time_class, eco, moves. Games that start from a custom position (a FEN
+    tag) are skipped.
     """
     headers, movetext, index = {}, [], 0
 
@@ -113,6 +120,7 @@ def read_pgn_records(pgn_path=PGN_PATH):
             "game_id": f"pgn-{index}",
             "year": int(year) if year.isdigit() else None,
             "color": color,
+            "venue": "online" if PGN_ONLINE_SITE.search(headers.get("Site", "")) else "otb",
             # The PGN mixes classical, rapid and blitz events without a
             # TimeControl tag, so its time class is unknown.
             "time_class": "",
@@ -159,6 +167,7 @@ def read_chesscom_records(json_path=JSON_PATH):
             "game_id": game.get("uuid") or game.get("url", ""),
             "year": year,
             "color": color,
+            "venue": "online",
             "time_class": game.get("time_class", ""),
             "eco": headers.get("ECO", "").strip().upper(),
             "moves": parse_moves(TAG_PATTERN.sub("", pgn)),
